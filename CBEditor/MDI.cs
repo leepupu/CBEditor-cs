@@ -23,6 +23,7 @@ namespace CBEditor
         string FileName = "";           // 檔名
         string BackupFileName = "";     // 備份檔名
         public MainForm mainForm;
+        int LastEditedPosition = 0;     // 最後編輯位置
 
         const int WM_USER = 0x400;
         const int EM_GETSCROLLPOS = WM_USER + 221;
@@ -46,19 +47,82 @@ namespace CBEditor
                 (IntPtr)ECOOP_AND,
                 (IntPtr)(~ECO_AUTOWORDSELECTION)
             );
+            
+            // 註冊鍵盤事件處理
+            this.KeyPreview = true;
+            this.KeyDown += MDIForm_KeyDown;
+            
+            // 註冊文字編輯事件
+            RichText.KeyPress += RichText_KeyPress;
+            RichText.TextChanged += RichText_TextChanged;
+            RichText.KeyDown += RichText_KeyDown;
         }
+        
+        // 處理鍵盤快捷鍵
+        private void MDIForm_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Shift && e.KeyCode == Keys.F5)
+            {
+                ReturnToLastEditedPosition();
+                e.Handled = true;
+            }
+        }
+        
+        // 回到最後編輯位置
+        public void ReturnToLastEditedPosition()
+        {
+            if (LastEditedPosition >= 0 && LastEditedPosition < RichText.Text.Length)
+            {
+                RichText.SelectionStart = LastEditedPosition;
+                RichText.SelectionLength = 0;
+                RichText.ScrollToCaret();
+                RichText.Focus();
+            }
+        }
+        
+        // 更新最後編輯位置
+        private void UpdateLastEditedPosition()
+        {
+            LastEditedPosition = RichText.SelectionStart;
+        }
+        
+        // 處理按鍵輸入事件 - 更新最後編輯位置
+        private void RichText_KeyPress(object sender, KeyPressEventArgs e)
+        {
+            // 只更新可列印字元或退格鍵的編輯位置
+            if (char.IsLetterOrDigit(e.KeyChar) || char.IsPunctuation(e.KeyChar) || 
+                char.IsSymbol(e.KeyChar) || char.IsWhiteSpace(e.KeyChar) || 
+                e.KeyChar == '\b' || e.KeyChar == '\r' || e.KeyChar == '\n')
+            {
+                UpdateLastEditedPosition();
+            }
+        }
+        
+        // 處理按鍵按下事件 - 處理刪除鍵等
+        private void RichText_KeyDown(object sender, KeyEventArgs e)
+        {
+            // 處理會修改文字的按鍵
+            if (e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back)
+            {
+                UpdateLastEditedPosition();
+            }
+        }
+        
         public void RichTextUndo()
         {
             RichText.Undo();
+            UpdateLastEditedPosition(); // 復原操作會修改文字
         }
         public void RichTextRedo()
         {
             RichText.Redo();
+            UpdateLastEditedPosition(); // 重做操作會修改文字
         }
 
         private void RichText_TextChanged(object sender, EventArgs e)
         {
             IsTextChanged = true;
+            UpdateLastEditedPosition(); // 更新最後編輯位置
             ChangeTitle();
         }
 
@@ -170,6 +234,9 @@ namespace CBEditor
             sr.Close();
             IsTextChanged = false;
             ChangeTitle();
+            
+            // 初始化最後編輯位置為文件開頭
+            LastEditedPosition = 0;
         }
 
         // 開啟檔案
@@ -193,6 +260,7 @@ namespace CBEditor
                     if(Setting.RememberLastPos) {
                         int iPos = GetFileLastPos(FileName);    // 取得檔案最後位置
                         RichText.SelectionStart = iPos;
+                        LastEditedPosition = iPos; // 設定最後編輯位置
                     }
                 }
             }
@@ -224,6 +292,7 @@ namespace CBEditor
                 RichText.Clear();
                 IsTextChanged = false;
                 FileName = "";
+                LastEditedPosition = 0; // 重置最後編輯位置
                 ChangeTitle();
             }
         }
@@ -281,7 +350,7 @@ namespace CBEditor
 
                 // 如果有按下 alt , 則是用取代模式, 所選的文字都被取代.
                 // 如果沒有選, 則是第一個字被取代
-                if(((ModifierKeys & Keys.Alt) == Keys.Alt) || (sStart == "del" && sEnd == "")) {
+                if(((ModifierKeys & Keys.Alt) == Keys.Alt)/* || (sStart == "del" && sEnd == "")*/) {
                     if(RichText.SelectionLength == 0) {
                         RichText.SelectionLength = 1;
                         RichText.SelectedText = "";
@@ -293,22 +362,26 @@ namespace CBEditor
                 }
 
                 RichText.SelectedText = sStart + RichText.SelectedText + sEnd;
+                UpdateLastEditedPosition(); // 滑鼠操作修改文字
             }
         }
 
         public void RichTextCut()
         {
             RichText.Cut();
+            UpdateLastEditedPosition(); // 剪下操作會修改文字
         }
 
         public void RichTextCopy()
         {
             RichText.Copy();
+            // 複製不會修改文字，所以不需要更新最後編輯位置
         }
 
         public void RichTextPaste()
         {
             RichText.Paste();
+            UpdateLastEditedPosition(); // 貼上操作會修改文字
         }
 
         public void RichTextSelectAll()
@@ -324,16 +397,19 @@ namespace CBEditor
         private void 剪下ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             RichText.Cut();
+            UpdateLastEditedPosition(); // 剪下操作會修改文字
         }
 
         private void 複製ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             RichText.Copy();
+            // 複製不會修改文字，所以不需要更新最後編輯位置
         }
 
         private void 貼上ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             RichText.Paste();
+            UpdateLastEditedPosition(); // 貼上操作會修改文字
         }
 
         private void RichText_SelectionChanged(object sender, EventArgs e)
@@ -354,7 +430,7 @@ namespace CBEditor
             Point currentPos = RichText.GetPositionFromCharIndex(currentIndex);
 
             int buttomY = currentPos.Y + lineHeight * 3;
-            int diffY = RichText.Height - buttomY;
+            int diffY = RichText.Height - buttomY - 6;
 
             Point newP = new Point(0, 0);
 
